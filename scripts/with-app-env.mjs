@@ -20,7 +20,7 @@
  * `process.env`, which is why the merge has to happen before Vite starts.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,6 +88,24 @@ export function projectRoot() {
 }
 
 /**
+ * How to start `command` so a local npm bin works on Windows.
+ *
+ * `spawn("vite")` is ENOENT there: npm's shim is `vite.cmd`, and CreateProcess
+ * will not run a `.cmd` unless it goes through `cmd.exe`. The package's JS
+ * entry (`node_modules/vite/bin/vite.js`) is the same program, with no shell.
+ */
+export function resolveLaunch(command, args, root = projectRoot()) {
+  if (process.platform === "win32") {
+    const entry = join(root, "node_modules", command, "bin", `${command}.js`);
+    if (existsSync(entry)) {
+      return { command: process.execPath, args: [entry, ...args], shell: false };
+    }
+    return { command, args, shell: true };
+  }
+  return { command, args, shell: false };
+}
+
+/**
  * Whether `moduleUrl` is the script node was asked to run.
  *
  * Both sides are resolved through symlinks: node realpaths `import.meta.url`
@@ -111,7 +129,13 @@ function main(argv) {
     process.exit(2);
   }
   const env = mergeAppEnv(readAppEnv(projectRoot()), process.env);
-  const child = spawn(command, args, { stdio: "inherit", env });
+  const launch = resolveLaunch(command, args);
+  const child = spawn(launch.command, launch.args, {
+    stdio: "inherit",
+    env,
+    shell: launch.shell,
+    windowsHide: true,
+  });
   // The dev server is long-running and is stopped by signalling this wrapper.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(signal, () => child.kill(signal));
